@@ -23,32 +23,21 @@ def extract_stream_urls(xml_content):
 
 # M3U playlist parser
 def extract_m3u_metadata(m3u_content):
-    # Returns a list of dicts: {url, country, category, name}
+    # Returns a list of dicts: {url, ...all metadata...}
     entries = []
     last_info = {}
     for line in m3u_content.splitlines():
         line = line.strip()
         if line.startswith('#EXTINF:'):
-            # Parse metadata
+            # Parse all key-value pairs in the EXTINF line
             info = {}
-            # Extract group-title (category)
-            m = re.search(r'group-title="([^"]+)"', line)
-            if m:
-                info['category'] = m.group(1)
-            else:
-                info['category'] = None
-            # Extract tvg-country
-            m = re.search(r'tvg-country="([^"]+)"', line)
-            if m:
-                info['country'] = m.group(1)
-            else:
-                info['country'] = None
-            # Extract channel name
+            # Find all key="value" pairs
+            for m in re.finditer(r'(\w+?)="([^"]*)"', line):
+                info[m.group(1)] = m.group(2)
+            # Extract channel name (after last comma)
             m = re.search(r',([^,]+)$', line)
             if m:
                 info['name'] = m.group(1).strip()
-            else:
-                info['name'] = None
             last_info = info
         elif line and not line.startswith('#') and re.match(r'^https?://', line):
             entry = dict(last_info) if last_info else {}
@@ -124,7 +113,7 @@ def main():
             urls = extract_stream_urls(xml_content)
             print(f'  Found {len(urls)} stream URLs.')
             for url in urls:
-                all_entries.append({'url': url, 'country': None, 'category': None, 'name': None})
+                all_entries.append({'url': url})
         except Exception as e:
             print(f'  Failed to process {xml_url}: {e}')
     # Process M3U URLs (with metadata)
@@ -169,8 +158,8 @@ def main():
     # Group by country
     by_country = {}
     for entry in working_entries:
-        country = entry.get('country') or 'Unknown'
-        by_country.setdefault(country, []).append(entry['url'])
+        country = entry.get('tvg-country') or entry.get('country') or 'Unknown'
+        by_country.setdefault(country, []).append(entry)
     with open('working_streams_by_country.json', 'w') as f:
         json.dump(by_country, f, indent=2)
     print(f'Saved working streams grouped by country to working_streams_by_country.json')
@@ -178,11 +167,16 @@ def main():
     # Group by category
     by_category = {}
     for entry in working_entries:
-        category = entry.get('category') or 'Unknown'
-        by_category.setdefault(category, []).append(entry['url'])
+        category = entry.get('group-title') or entry.get('category') or 'Unknown'
+        by_category.setdefault(category, []).append(entry)
     with open('working_streams_by_category.json', 'w') as f:
         json.dump(by_category, f, indent=2)
     print(f'Saved working streams grouped by category to working_streams_by_category.json')
+
+    # Save all working entries with full metadata
+    with open('working_streams_full.json', 'w') as f:
+        json.dump(working_entries, f, indent=2)
+    print(f'Saved all working streams with full metadata to working_streams_full.json')
 
 if __name__ == '__main__':
     main()
