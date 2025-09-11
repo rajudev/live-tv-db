@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>IPTV Stream Status Checker</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { font-family: sans-serif; background: #f9f9f9; margin: 0; }
+    .container { max-width: 900px; margin: 30px auto; background: #fff; border-radius: 8px; box-shadow: 0 2px 12px #0001; padding: 18px 12px; }
+    h2 { text-align: center; font-size: 1.3em; margin-bottom: 18px; }
+    .controls { display: flex; gap: 8px; justify-content: center; margin-bottom: 18px; flex-wrap: wrap; }
+    .controls input, .controls button { font-size: 1em; padding: 6px 10px; border-radius: 4px; border: 1px solid #bbb; }
+    .controls button { background: #2a5298; color: #fff; border: none; cursor: pointer; }
+    .controls button:hover { background: #1e3c72; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th, td { padding: 8px 6px; border: 1px solid #eee; font-size: 0.97em; word-break: break-word; }
+    th { background: #f2f2f2; }
+    .online { color: #1ec773; font-weight: bold; }
+    .offline { color: #e74c3c; font-weight: bold; }
+    .checking { color: #f39c12; }
+    .summary { margin-bottom: 10px; text-align: center; font-size: 1.1em; }
+    .play-btn {
+      background: #1ec773;
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      padding: 4px 10px;
+      cursor: pointer;
+      font-size: 0.97em;
+      margin-left: 6px;
+      transition: background 0.2s;
+    }
+    .play-btn:hover { background: #169c57; }
+    .screenshot-img {
+      max-width: 120px;
+      max-height: 68px;
+      border-radius: 4px;
+      background: #222;
+      display: block;
+      margin: 0 auto;
+    }
+    @media (max-width: 600px) {
+      .container { padding: 6px 2vw; }
+      th, td { font-size: 0.93em; }
+      .controls { flex-direction: column; gap: 6px; }
+      .screenshot-img { max-width: 60px; max-height: 34px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h2>IPTV Stream Status Checker</h2>
+    <div class="controls">
+      <input type="file" id="m3uFile" accept=".m3u,.txt">
+      <input type="text" id="m3uUrl" placeholder="Paste playlist URL here..." style="flex:1;">
+      <button id="fetchBtn">Fetch</button>
+      <button id="demoBtn" title="Load Demo">Demo</button>
+    </div>
+    <div class="summary" id="summary"></div>
+    <table id="streamsTable">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Stream Name</th>
+          <th>URL</th>
+          <th>Status</th>
+          <th>Screenshot</th>
+          <th>Play</th>
+        </tr>
+      </thead>
+      <tbody>
+        <!-- Rows will be inserted here -->
+      </tbody>
+    </table>
+  </div>
+<script>
+const demoM3U = `#EXTM3U
+#EXTINF:-1,3ABN Kids
+https://3abn.bozztv.com/3abn2/Kids_live/smil:Kids_live.smil/playlist.m3u8
+#EXTINF:-1,ADN Anime
+https://d3b73b34o7cvkq.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-gz2sgqzp076kf/adn.m3u8
+#EXTINF:-1,Animax
+https://amg02159-kcglobal-amg02159c1-samsung-in-521.playouts.now.amagi.tv/playlist/amg02159-kcglobal-animax-samsungin/playlist.m3u8
+#EXTINF:-1,AnimeZoneTV
+http://animezonetv.net/hls/stream.m3u8
+#EXTINF:-1,BBC CBeebies
+https://viamotionhsi.netplus.ch/live/eds/bbc4cbeebies/browser-HLS8/bbc4cbeebies.m3u8
+`;
+
+function parseM3U(m3u) {
+  const lines = m3u.split('\n').map(l => l.trim()).filter(l => l);
+  const streams = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].startsWith('#EXTINF')) {
+      const nameMatch = lines[i].match(/,(.*)$/);
+      const name = nameMatch ? nameMatch[1] : 'Unknown';
+      let url = '';
+      for (let j = i + 1; j < lines.length; j++) {
+        if (!lines[j].startsWith('#') && lines[j] !== '') {
+          url = lines[j];
+          i = j;
+          break;
+        }
+      }
+      if (url) streams.push({ name, url });
+    }
+  }
+  return streams;
+}
+
+// Backend API endpoint for ffprobe/vlc checking
+const API_URL = "http://localhost:5001/check_streams";
+
+async function checkStreamsBackend(urls, cb) {
+  try {
+    document.getElementById('summary').textContent = `Checking ${urls.length} streams...`;
+    const resp = await fetch(API_URL, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({urls})
+    });
+    if (!resp.ok) throw new Error("API error");
+    const data = await resp.json();
+    cb(data);
+  } catch (e) {
+    cb(urls.map(url => ({url, status: "Offline"})));
+  }
+}
+
+function openPlayer(name, url) {
+  // Open a new window with a minimal HTML5 video player
+  const playerHtml = `
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <title>${name}</title>
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <style>
+        body { margin:0; background:#111; color:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; height:100vh; }
+        h2 { font-size:1.2em; margin: 10px 0 18px 0; }
+        video { width:90vw; max-width:900px; height:auto; background:#000; outline:none; border-radius:8px; }
+        .info { margin: 10px 0 0 0; font-size: 0.95em; color: #ccc; }
+      </style>
+    </head>
+    <body>
+      <h2>${name}</h2>
+      <video id="player" controls autoplay>
+        <source src="${url}">
+        Your browser does not support the video tag.
+      </video>
+      <div class="info">${url}</div>
+      <script>
+        document.getElementById('player').addEventListener('error', function() {
+          alert('Could not play this stream. It may not be supported in your browser.');
+        });
+      </script>
+    </body>
+    </html>
+  `;
+  const win = window.open("", "_blank");
+  win.document.write(playerHtml);
+  win.document.close();
+}
+
+function updateTable(streams) {
+  const tbody = document.querySelector('#streamsTable tbody');
+  tbody.innerHTML = '';
+  document.getElementById('summary').textContent = `Checking ${streams.length} streams...`;
+  if (!streams.length) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#888;">No streams found.</td></tr>`;
+    document.getElementById('summary').textContent = '';
+    return;
+  }
+  streams.forEach((stream, idx) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${idx+1}</td>
+      <td style="max-width:120px;white-space:normal;">${stream.name}</td>
+      <td style="max-width:180px;white-space:normal;"><a href="${stream.url}" target="_blank">${stream.url}</a></td>
+      <td class="checking" id="status-${idx}">Checking...</td>
+      <td id="screenshot-${idx}"><span style="color:#aaa;">Pending...</span></td>
+      <td><button class="play-btn" onclick="openPlayer('${stream.name.replace(/'/g,"&#39;")}', '${stream.url.replace(/'/g,"&#39;")}')">Play</button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  // Use backend API for status check and screenshots
+  checkStreamsBackend(streams.map(s => s.url), function(results) {
+    let online = 0;
+    results.forEach((res, idx) => {
+      const td = document.getElementById(`status-${idx}`);
+      const screenshotTd = document.getElementById(`screenshot-${idx}`);
+      if (!td) return;
+      if (res.status === 'Online') {
+        td.textContent = "Online";
+        td.className = "online";
+        online++;
+      } else {
+        td.textContent = "Offline";
+        td.className = "offline";
+      }
+      // Screenshot logic
+      if (res.screenshot) {
+        screenshotTd.innerHTML = `<img class="screenshot-img" src="data:image/jpeg;base64,${res.screenshot}" alt="Screenshot">`;
+      } else if (res.status === 'Online') {
+        screenshotTd.innerHTML = `<span style="color:#aaa;">No screenshot</span>`;
+      } else {
+        screenshotTd.innerHTML = `<span style="color:#aaa;">-</span>`;
+      }
+    });
+    document.getElementById('summary').textContent =
+      `Working: ${online} / ${streams.length} streams`;
+  });
+}
+
+document.getElementById('m3uFile').addEventListener('change', function(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function(event) {
+    const streams = parseM3U(event.target.result);
+    updateTable(streams);
+  };
+  reader.readAsText(file);
+});
+
+document.getElementById('fetchBtn').addEventListener('click', function() {
+  const url = document.getElementById('m3uUrl').value.trim();
+  if (!url) {
+    alert('Please enter a playlist URL.');
+    return;
+  }
+  fetch(url)
+    .then(resp => {
+      if (!resp.ok) throw new Error('Failed to fetch playlist.');
+      return resp.text();
+    })
+    .then(text => {
+      const streams = parseM3U(text);
+      updateTable(streams);
+    })
+    .catch(err => {
+      updateTable([]);
+      alert('Could not fetch playlist: ' + err.message);
+    });
+});
+
+document.getElementById('demoBtn').addEventListener('click', function() {
+  document.getElementById('m3uUrl').value = '';
+  document.getElementById('m3uFile').value = '';
+  updateTable(parseM3U(demoM3U));
+});
+
+// Load demo on first load
+updateTable(parseM3U(demoM3U));
+</script>
+</body>
+</html>

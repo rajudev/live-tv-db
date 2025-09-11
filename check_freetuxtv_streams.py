@@ -94,11 +94,7 @@ def main():
     xml_urls = [    ]
     m3u_urls = [
         # Public IPTV M3U playlists (subject to change, may not always be up)
-        'https://iptv-org.github.io/iptv/index.m3u',
-        'https://raw.githubusercontent.com/iptv-org/iptv/master/index.m3u',
-        'https://raw.githubusercontent.com/iptv-org/iptv/master/streams/us.m3u',
-        'https://raw.githubusercontent.com/iptv-org/iptv/master/streams/in.m3u',
-        'https://raw.githubusercontent.com/iptv-org/iptv/master/streams/uk.m3u',
+        'https://iptv-org.github.io/iptv/index.category.m3u'
         # Add more M3U URLs as needed
     ]
     # Increase timeout for better detection
